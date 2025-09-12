@@ -43,11 +43,8 @@ with tab1:
             actual_duration = st.number_input("Actual Duration (months)", min_value=0, value=0, step=1)
             team_size = st.number_input("Team Size", min_value=1, value=10, step=1)
             
-            st.markdown("**Risk Factors**")
-            weather_risk = st.slider("Weather Risk (1-10)", 1, 10, 5)
-            complexity_risk = st.slider("Project Complexity (1-10)", 1, 10, 5)
-            client_changes = st.slider("Client Change Frequency (1-10)", 1, 10, 5)
-            supplier_risk = st.slider("Supplier Risk (1-10)", 1, 10, 5)
+            st.markdown("**Risk Register**")
+            st.info("Add risk items below after filling out the project form.")
         
         # Project status
         project_status = st.selectbox("Project Status", [
@@ -76,19 +73,88 @@ with tab1:
                 'planned_duration': planned_duration,
                 'actual_duration': actual_duration,
                 'team_size': team_size,
-                'weather_risk': weather_risk,
-                'complexity_risk': complexity_risk,
-                'client_changes': client_changes,
-                'supplier_risk': supplier_risk,
                 'project_status': project_status,
                 'notes': notes,
+                'project_risks': st.session_state.temp_risks.copy() if 'temp_risks' in st.session_state else [],
                 'created_date': datetime.now()
             }
             
             # Add to data manager
             st.session_state.data_manager.add_project(project_data)
+            
+            # Clear temporary risks
+            if 'temp_risks' in st.session_state:
+                st.session_state.temp_risks = []
+            
             st.success("✅ Project added successfully!")
             st.rerun()
+    
+    # Risk Register Management (Outside the form)
+    st.markdown("### Risk Register for This Project")
+    
+    # Initialize temp_risks if not exists
+    if 'temp_risks' not in st.session_state:
+        st.session_state.temp_risks = []
+    
+    col1, col2 = st.columns([1, 4])
+    with col1:
+        if st.button("➕ Add Risk Item", key="add_risk_btn"):
+            st.session_state.temp_risks.append({
+                'risk_id': f"R{len(st.session_state.temp_risks) + 1:03d}",
+                'risk_description': '',
+                'risk_owner': '',
+                'risk_category': 'Technical',
+                'cost_exposure': 0,
+                'schedule_exposure': 0,
+                'probability_score': 3,
+                'impact_score': 3,
+                'mitigation_actions': '',
+                'risk_status': 'Open'
+            })
+            st.rerun()
+    
+    with col2:
+        if len(st.session_state.temp_risks) > 0:
+            st.info(f"{len(st.session_state.temp_risks)} risk(s) added to this project")
+        else:
+            st.info("No risks added yet. Click 'Add Risk Item' to start building the risk register.")
+    
+    # Risk Register Items
+    if len(st.session_state.temp_risks) > 0:
+        for i, risk in enumerate(st.session_state.temp_risks):
+            with st.expander(f"Risk {risk['risk_id']}: {risk['risk_description'][:50] or 'New Risk'}...", expanded=False):
+                col1, col2 = st.columns(2)
+                
+                with col1:
+                    risk['risk_id'] = st.text_input("Risk ID", value=risk['risk_id'], key=f"risk_id_{i}")
+                    risk['risk_description'] = st.text_area("Risk Description", value=risk['risk_description'], key=f"risk_desc_{i}", placeholder="Describe the risk or opportunity...")
+                    risk['risk_owner'] = st.text_input("Risk Owner", value=risk['risk_owner'], key=f"risk_owner_{i}", placeholder="Person responsible")
+                    risk['risk_category'] = st.selectbox("Category", [
+                        "Technical", "Weather", "Financial", "Supplier", "Client", "Regulatory", "Safety", "Quality", "Other"
+                    ], index=["Technical", "Weather", "Financial", "Supplier", "Client", "Regulatory", "Safety", "Quality", "Other"].index(risk['risk_category']), key=f"risk_cat_{i}")
+                
+                with col2:
+                    risk['cost_exposure'] = st.number_input("Cost Exposure ($)", min_value=0, value=risk['cost_exposure'], step=1000, key=f"risk_cost_{i}")
+                    risk['schedule_exposure'] = st.number_input("Schedule Impact (days)", min_value=0, value=risk['schedule_exposure'], step=1, key=f"risk_schedule_{i}")
+                    
+                    col2a, col2b = st.columns(2)
+                    with col2a:
+                        risk['probability_score'] = st.slider("Probability (1-5)", 1, 5, risk['probability_score'], key=f"risk_prob_{i}")
+                    with col2b:
+                        risk['impact_score'] = st.slider("Impact (1-5)", 1, 5, risk['impact_score'], key=f"risk_impact_{i}")
+                    
+                    # Calculate overall risk score
+                    overall_score = risk['probability_score'] * risk['impact_score']
+                    st.metric("Risk Score", f"{overall_score}/25", help="Probability × Impact")
+                    
+                    risk['risk_status'] = st.selectbox("Status", ["Open", "Mitigating", "Closed"], 
+                                                      index=["Open", "Mitigating", "Closed"].index(risk['risk_status']), key=f"risk_status_{i}")
+                
+                risk['mitigation_actions'] = st.text_area("Mitigation Actions", value=risk['mitigation_actions'], key=f"risk_mitigation_{i}", placeholder="What actions are planned to mitigate this risk?")
+                
+                if st.button(f"🗑️ Remove Risk {risk['risk_id']}", key=f"remove_risk_{i}"):
+                    st.session_state.temp_risks.pop(i)
+                    st.rerun()
 
 with tab2:
     st.markdown("### Bulk Data Upload")
@@ -96,6 +162,14 @@ with tab2:
     
     # Show expected format
     with st.expander("📋 Expected CSV Format"):
+        st.markdown("""
+        **For bulk upload, you can either:**
+        1. Use the simple format (project data only) and add risks manually later
+        2. Use the detailed format with embedded risk register data (advanced)
+        
+        **Simple Format (recommended):**
+        """)
+        
         sample_df = pd.DataFrame({
             'project_name': ['Sample Project 1', 'Sample Project 2'],
             'project_type': ['Commercial', 'Residential'],
@@ -106,13 +180,16 @@ with tab2:
             'planned_duration': [12, 8],
             'actual_duration': [14, 9],
             'team_size': [15, 8],
-            'weather_risk': [6, 4],
-            'complexity_risk': [7, 5],
-            'client_changes': [5, 3],
-            'supplier_risk': [4, 6],
-            'project_status': ['Completed', 'Completed']
+            'project_status': ['Completed', 'Completed'],
+            'notes': ['Downtown office complex', 'Residential development']
         })
         st.dataframe(sample_df)
+        
+        st.markdown("""
+        **Risk register data can be added manually after import using the individual project forms.**
+        
+        For advanced users, risk data can be included as JSON in a 'project_risks' column - see documentation for format.
+        """)
     
     # File upload
     uploaded_file = st.file_uploader("Choose CSV file", type="csv")
@@ -131,6 +208,17 @@ with tab2:
                 for _, row in df.iterrows():
                     contingency_used_percent = (row['contingency_used'] / row['contingency_budget'] * 100) if row['contingency_budget'] > 0 else 0
                     
+                    # Handle risk register data
+                    project_risks = []
+                    if 'project_risks' in row and pd.notna(row['project_risks']):
+                        try:
+                            # Try to parse JSON risk data
+                            import json
+                            project_risks = json.loads(row['project_risks'])
+                        except:
+                            # If parsing fails, ignore risk data
+                            project_risks = []
+                    
                     project_data = {
                         'project_name': row.get('project_name', 'Unknown'),
                         'project_type': row.get('project_type', 'Other'),
@@ -143,12 +231,9 @@ with tab2:
                         'planned_duration': row.get('planned_duration', 12),
                         'actual_duration': row.get('actual_duration', 12),
                         'team_size': row.get('team_size', 10),
-                        'weather_risk': row.get('weather_risk', 5),
-                        'complexity_risk': row.get('complexity_risk', 5),
-                        'client_changes': row.get('client_changes', 5),
-                        'supplier_risk': row.get('supplier_risk', 5),
                         'project_status': row.get('project_status', 'Completed'),
                         'notes': row.get('notes', ''),
+                        'project_risks': project_risks,
                         'created_date': datetime.now()
                     }
                     
@@ -166,8 +251,82 @@ with tab3:
     data = st.session_state.data_manager.get_historical_data()
     
     if len(data) > 0:
-        # Display current data
-        st.dataframe(data, use_container_width=True)
+        # Project selection for risk management
+        st.markdown("#### Risk Register Management")
+        project_names = [f"{i}: {row['project_name']}" for i, row in data.iterrows()]
+        selected_project = st.selectbox("Select project to manage risks:", project_names)
+        
+        if selected_project:
+            project_index = int(selected_project.split(':')[0])
+            project_data = data.iloc[project_index]
+            
+            col1, col2 = st.columns([3, 1])
+            with col1:
+                st.markdown(f"**{project_data['project_name']}** - {project_data['project_type']}")
+            with col2:
+                if st.button("➕ Add New Risk", key="add_risk_existing"):
+                    new_risk = {
+                        'risk_description': 'New risk - please update description',
+                        'risk_owner': '',
+                        'risk_category': 'Technical',
+                        'cost_exposure': 0,
+                        'schedule_exposure': 0,
+                        'probability_score': 3,
+                        'impact_score': 3,
+                        'mitigation_actions': '',
+                        'risk_status': 'Open'
+                    }
+                    st.session_state.data_manager.add_risk_to_project(project_index, new_risk)
+                    st.success("Risk added! Refresh to see changes.")
+                    st.rerun()
+            
+            # Display existing risks
+            project_risks = project_data.get('project_risks', [])
+            if isinstance(project_risks, list) and len(project_risks) > 0:
+                st.markdown(f"**Risk Register ({len(project_risks)} risks)**")
+                
+                for risk_idx, risk in enumerate(project_risks):
+                    risk_score = risk.get('probability_score', 3) * risk.get('impact_score', 3)
+                    risk_level = "High" if risk_score >= 20 else "Medium" if risk_score >= 10 else "Low"
+                    
+                    with st.expander(f"🔴 {risk.get('risk_id', f'R{risk_idx+1:03d}')} - {risk.get('risk_description', 'No description')[:60]}... [{risk_level} Risk]"):
+                        col1, col2, col3 = st.columns([2, 2, 1])
+                        
+                        with col1:
+                            st.write(f"**Owner:** {risk.get('risk_owner', 'Not assigned')}")
+                            st.write(f"**Category:** {risk.get('risk_category', 'Other')}")
+                            st.write(f"**Status:** {risk.get('risk_status', 'Open')}")
+                            
+                        with col2:
+                            st.metric("Cost Exposure", f"${risk.get('cost_exposure', 0):,.0f}")
+                            st.metric("Schedule Impact", f"{risk.get('schedule_exposure', 0)} days")
+                            
+                        with col3:
+                            st.metric("Risk Score", f"{risk_score}/25")
+                            st.write(f"P:{risk.get('probability_score', 3)} × I:{risk.get('impact_score', 3)}")
+                        
+                        if risk.get('mitigation_actions'):
+                            st.write(f"**Mitigation:** {risk.get('mitigation_actions')}")
+                        
+                        if st.button(f"🗑️ Remove Risk", key=f"remove_existing_risk_{project_index}_{risk_idx}"):
+                            st.session_state.data_manager.delete_risk_from_project(project_index, risk_idx)
+                            st.success("Risk removed!")
+                            st.rerun()
+            else:
+                st.info("No risks defined for this project. Add risks using the button above.")
+        
+        st.markdown("---")
+        
+        # Display current data summary
+        display_columns = ['project_name', 'project_type', 'total_budget', 'contingency_budget', 'contingency_used_percent', 'project_status']
+        display_data = data[display_columns].copy()
+        
+        # Add risk summary column
+        display_data['risk_count'] = data.apply(lambda row: len(row.get('project_risks', [])), axis=1)
+        display_data['total_cost_exposure'] = data.apply(lambda row: sum(risk.get('cost_exposure', 0) for risk in row.get('project_risks', [])), axis=1)
+        
+        st.markdown("#### Project Portfolio Summary")
+        st.dataframe(display_data, use_container_width=True)
         
         # Data summary
         col1, col2, col3, col4 = st.columns(4)

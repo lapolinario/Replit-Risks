@@ -94,13 +94,31 @@ class AIPredictor:
         # Project type analysis
         type_stats = historical_data.groupby('project_type')['contingency_used_percent'].agg(['mean', 'count']).to_dict()
         
-        # Risk factor correlation
-        risk_cols = ['weather_risk', 'complexity_risk', 'client_changes', 'supplier_risk']
-        correlations = {}
-        for col in risk_cols:
-            if col in historical_data.columns:
-                corr = historical_data[col].corr(historical_data['contingency_used_percent'])
-                correlations[col] = corr
+        # Risk register analysis
+        from utils.risk_analyzer import RiskAnalyzer
+        risk_analyzer = RiskAnalyzer()
+        
+        # Calculate risk metrics for each project
+        risk_metrics = []
+        for _, project in historical_data.iterrows():
+            metrics = risk_analyzer.calculate_composite_risk_score(project.to_dict())
+            risk_metrics.append(metrics)
+        
+        if risk_metrics:
+            risk_df = pd.DataFrame(risk_metrics)
+            correlations = {
+                'composite_risk_score': risk_df['composite_risk_score'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
+                'total_cost_exposure': risk_df['total_cost_exposure'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
+                'total_schedule_exposure': risk_df['total_schedule_exposure'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
+                'high_risk_count': risk_df['high_risk_count'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
+                'risk_density': risk_df['risk_density'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0
+            }
+            
+            # Risk category analysis
+            category_analysis = risk_analyzer.analyze_risk_by_category(historical_data)
+        else:
+            correlations = {}
+            category_analysis = {}
         
         context = f"""
         Historical Project Data Analysis:
@@ -115,14 +133,18 @@ class AIPredictor:
         Project Type Patterns:
         {json.dumps(type_stats, indent=2)}
         
-        Risk Factor Correlations with Contingency Usage:
+        Risk Register Correlations with Contingency Usage:
         {json.dumps(correlations, indent=2)}
         
+        Risk Category Analysis:
+        {json.dumps(category_analysis, indent=2)}
+        
         Key Insights:
-        - Projects with higher complexity risk tend to use more contingency
-        - Weather risk significantly impacts contingency usage
-        - Client changes are a major driver of contingency consumption
-        - Supplier reliability affects project cost overruns
+        - Projects with higher composite risk scores tend to use more contingency
+        - Cost exposure levels strongly correlate with contingency consumption  
+        - Schedule exposure impacts often drive significant cost overruns
+        - High-risk count is a leading indicator of contingency usage
+        - Risk density (risks per project value) affects budget variance
         """
         
         return context
@@ -150,10 +172,9 @@ class AIPredictor:
         - Contingency Budget: ${project_params.get('contingency_budget', 0):,.0f}
         - Planned Duration: {project_params.get('planned_duration', 0)} months
         - Team Size: {project_params.get('team_size', 0)} people
-        - Weather Risk (1-10): {project_params.get('weather_risk', 5)}
-        - Complexity Risk (1-10): {project_params.get('complexity_risk', 5)}
-        - Client Changes Risk (1-10): {project_params.get('client_changes', 5)}
-        - Supplier Risk (1-10): {project_params.get('supplier_risk', 5)}
+        
+        Risk Register Analysis:
+        {self._format_project_risk_register(project_params)}
         - Location: {project_params.get('location', 'Not specified')}
         
         Please provide a comprehensive contingency usage prediction with the following structure:
@@ -176,6 +197,64 @@ class AIPredictor:
         """
         
         return prompt
+    
+    def _format_project_risk_register(self, project_params: Dict[str, Any]) -> str:
+        """
+        Format the project's risk register for AI analysis.
+        
+        Args:
+            project_params (dict): Project parameters including risk register
+            
+        Returns:
+            str: Formatted risk register analysis
+        """
+        project_risks = project_params.get('project_risks', [])
+        
+        if not project_risks or not isinstance(project_risks, list):
+            return "No risk register data available for this project."
+        
+        # Import risk analyzer for metrics calculation
+        from utils.risk_analyzer import RiskAnalyzer
+        risk_analyzer = RiskAnalyzer()
+        risk_metrics = risk_analyzer.calculate_composite_risk_score(project_params)
+        
+        # Format individual risks
+        risk_details = []
+        for i, risk in enumerate(project_risks[:10]):  # Limit to top 10 risks for prompt
+            if isinstance(risk, dict):
+                risk_score = risk.get('probability_score', 3) * risk.get('impact_score', 3)
+                risk_details.append(f"""
+        Risk {i+1}: {risk.get('risk_id', f'R{i+1:03d}')} - {risk.get('risk_description', 'Unknown')[:100]}
+        - Category: {risk.get('risk_category', 'Other')}
+        - Owner: {risk.get('risk_owner', 'Unassigned')}
+        - Cost Exposure: ${risk.get('cost_exposure', 0):,.0f}
+        - Schedule Impact: {risk.get('schedule_exposure', 0)} days
+        - Probability: {risk.get('probability_score', 3)}/5
+        - Impact: {risk.get('impact_score', 3)}/5
+        - Risk Score: {risk_score}/25
+        - Status: {risk.get('risk_status', 'Open')}
+        - Mitigation: {risk.get('mitigation_actions', 'None specified')[:100]}""")
+        
+        risk_summary = f"""
+        Risk Register Summary:
+        - Total Risks: {risk_metrics.get('total_risks', 0)}
+        - Open Risks: {risk_metrics.get('open_risk_count', 0)}
+        - High Risks (Score ≥20): {risk_metrics.get('high_risk_count', 0)}
+        - Total Cost Exposure: ${risk_metrics.get('total_cost_exposure', 0):,.0f}
+        - Total Schedule Exposure: {risk_metrics.get('total_schedule_exposure', 0)} days
+        - Composite Risk Score: {risk_metrics.get('composite_risk_score', 5.0):.1f}/10
+        - Risk Density: {risk_metrics.get('risk_density', 0):.2f} risks per $1M
+        
+        Individual Risk Details:
+        {''.join(risk_details)}
+        
+        Risk Analysis Insights:
+        - Cost exposure represents {(risk_metrics.get('total_cost_exposure', 0) / project_params.get('total_budget', 1) * 100):.1f}% of total project budget
+        - Schedule exposure could impact project timeline significantly
+        - Focus on {risk_metrics.get('open_risk_count', 0)} open risks requiring active management
+        """
+        
+        return risk_summary
     
     def _process_prediction_result(self, result: Dict[str, Any], project_params: Dict[str, Any]) -> Dict[str, Any]:
         """
@@ -241,13 +320,37 @@ class AIPredictor:
                 
                 # Adjust based on risk factors
                 risk_adjustment = 0
-                risk_factors = ['weather_risk', 'complexity_risk', 'client_changes', 'supplier_risk']
+                # Calculate risk metrics for current project
+                from utils.risk_analyzer import RiskAnalyzer
+                risk_analyzer = RiskAnalyzer()
+                current_metrics = risk_analyzer.calculate_composite_risk_score(project_params)
                 
-                for factor in risk_factors:
-                    if factor in project_params:
-                        # Higher risk scores increase predicted usage
-                        risk_score = project_params[factor]
-                        risk_adjustment += (risk_score - 5) * 2  # 2% adjustment per risk point above/below 5
+                # Adjust prediction based on risk register metrics
+                risk_adjustment = 0
+                
+                # Composite risk score adjustment
+                composite_risk = current_metrics.get('composite_risk_score', 5.0)
+                if composite_risk > 7:
+                    risk_adjustment += 10  # High risk projects
+                elif composite_risk > 5:
+                    risk_adjustment += 5   # Medium risk projects
+                
+                # Cost exposure adjustment
+                cost_exposure = current_metrics.get('total_cost_exposure', 0)
+                total_budget = project_params.get('total_budget', 1)
+                cost_exposure_ratio = cost_exposure / total_budget if total_budget > 0 else 0
+                
+                if cost_exposure_ratio > 0.2:
+                    risk_adjustment += 15  # High cost exposure
+                elif cost_exposure_ratio > 0.1:
+                    risk_adjustment += 8   # Medium cost exposure
+                
+                # High risk count adjustment
+                high_risk_count = current_metrics.get('high_risk_count', 0)
+                if high_risk_count > 3:
+                    risk_adjustment += 12
+                elif high_risk_count > 1:
+                    risk_adjustment += 6
                 
                 # Apply project type adjustment
                 project_type = project_params.get('project_type', 'Other')

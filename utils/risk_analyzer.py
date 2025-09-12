@@ -14,71 +14,160 @@ class RiskAnalyzer:
     
     def __init__(self):
         """Initialize the risk analyzer."""
-        self.risk_factors = ['weather_risk', 'complexity_risk', 'client_changes', 'supplier_risk']
-        self.risk_weights = {
-            'weather_risk': 0.2,
-            'complexity_risk': 0.3,
-            'client_changes': 0.3,
-            'supplier_risk': 0.2
+        self.risk_categories = ['Technical', 'Weather', 'Financial', 'Supplier', 'Client', 'Regulatory', 'Safety', 'Quality', 'Other']
+        self.risk_status_types = ['Open', 'Mitigating', 'Closed']
+        self.category_weights = {
+            'Technical': 0.25,
+            'Weather': 0.15,
+            'Financial': 0.20,
+            'Supplier': 0.15,
+            'Client': 0.15,
+            'Regulatory': 0.05,
+            'Safety': 0.05,
+            'Quality': 0.05,
+            'Other': 0.05
         }
     
-    def calculate_composite_risk_score(self, project_data: Dict[str, Any]) -> float:
+    def calculate_composite_risk_score(self, project_data: Dict[str, Any]) -> Dict[str, float]:
         """
-        Calculate a weighted composite risk score for a project.
+        Calculate comprehensive risk scores for a project based on its risk register.
         
         Args:
-            project_data (dict): Project data containing risk factors
+            project_data (dict): Project data containing risk register
             
         Returns:
-            float: Composite risk score (1-10)
+            dict: Comprehensive risk analysis including composite score, cost exposure, schedule impact
         """
-        composite_score = 0
+        project_risks = project_data.get('project_risks', [])
+        
+        if not project_risks or not isinstance(project_risks, list):
+            return {
+                'composite_risk_score': 5.0,
+                'total_cost_exposure': 0,
+                'total_schedule_exposure': 0,
+                'high_risk_count': 0,
+                'open_risk_count': 0,
+                'risk_density': 0
+            }
+        
+        # Calculate various risk metrics
+        total_cost_exposure = 0
+        total_schedule_exposure = 0
+        weighted_risk_sum = 0
         total_weight = 0
+        high_risk_count = 0
+        open_risk_count = 0
         
-        for factor, weight in self.risk_weights.items():
-            if factor in project_data and project_data[factor] is not None:
-                composite_score += project_data[factor] * weight
-                total_weight += weight
+        for risk in project_risks:
+            if not isinstance(risk, dict):
+                continue
+                
+            # Only consider open risks for active analysis
+            if risk.get('risk_status', 'Open') == 'Open':
+                open_risk_count += 1
+                
+                # Cost and schedule exposure
+                cost_exposure = risk.get('cost_exposure', 0)
+                schedule_exposure = risk.get('schedule_exposure', 0)
+                total_cost_exposure += cost_exposure
+                total_schedule_exposure += schedule_exposure
+                
+                # Risk score (probability × impact)
+                probability = risk.get('probability_score', 3)
+                impact = risk.get('impact_score', 3)
+                risk_score = probability * impact
+                
+                # Count high risks (score >= 20 on 1-25 scale)
+                if risk_score >= 20:
+                    high_risk_count += 1
+                
+                # Weight by cost and schedule impact for composite score
+                category = risk.get('risk_category', 'Other')
+                category_weight = self.category_weights.get(category, 0.05)
+                
+                # Normalize cost and schedule to create exposure weight
+                exposure_weight = min(5.0, max(1.0, (cost_exposure / 10000) + (schedule_exposure / 10)))
+                
+                total_risk_weight = category_weight * exposure_weight
+                weighted_risk_sum += risk_score * total_risk_weight
+                total_weight += total_risk_weight
         
+        # Calculate composite risk score (normalize to 1-10 scale)
         if total_weight > 0:
-            return composite_score / total_weight
+            composite_score = min(10.0, max(1.0, (weighted_risk_sum / total_weight) / 2.5))  # 25 scale to 10 scale
         else:
-            return 5.0  # Default middle score if no risk data
+            composite_score = 5.0
+        
+        # Calculate risk density (risks per million dollars)
+        project_budget = project_data.get('total_budget', 1)
+        risk_density = len(project_risks) / max(1, project_budget / 1000000)
+        
+        return {
+            'composite_risk_score': composite_score,
+            'total_cost_exposure': total_cost_exposure,
+            'total_schedule_exposure': total_schedule_exposure,
+            'high_risk_count': high_risk_count,
+            'open_risk_count': open_risk_count,
+            'risk_density': risk_density,
+            'total_risks': len(project_risks)
+        }
     
-    def analyze_risk_correlations(self, data: pd.DataFrame) -> Dict[str, float]:
+    def analyze_risk_correlations(self, data: pd.DataFrame) -> Dict[str, Any]:
         """
-        Analyze correlations between risk factors and contingency usage.
+        Analyze correlations between risk register metrics and contingency usage.
         
         Args:
-            data (pd.DataFrame): Historical project data
+            data (pd.DataFrame): Historical project data with risk registers
             
         Returns:
-            dict: Risk factor correlations with contingency usage
+            dict: Risk correlations and analysis results
         """
         if len(data) == 0:
             return {}
         
-        correlations = {}
         target_column = 'contingency_used_percent'
-        
         if target_column not in data.columns:
             return {}
         
-        for factor in self.risk_factors:
-            if factor in data.columns:
-                # Calculate Pearson correlation
-                corr_coef = data[factor].corr(data[target_column])
-                if not np.isnan(corr_coef):
-                    correlations[factor] = corr_coef
+        # Calculate risk metrics for each project
+        risk_metrics = []
+        for _, project in data.iterrows():
+            metrics = self.calculate_composite_risk_score(project.to_dict())
+            metrics['contingency_used_percent'] = project[target_column]
+            metrics['project_name'] = project.get('project_name', 'Unknown')
+            risk_metrics.append(metrics)
         
-        return correlations
+        if not risk_metrics:
+            return {}
+        
+        metrics_df = pd.DataFrame(risk_metrics)
+        
+        # Calculate correlations
+        correlations = {}
+        metric_columns = ['composite_risk_score', 'total_cost_exposure', 'total_schedule_exposure', 
+                         'high_risk_count', 'open_risk_count', 'risk_density']
+        
+        for metric in metric_columns:
+            if metric in metrics_df.columns:
+                corr_coef = metrics_df[metric].corr(metrics_df[target_column])
+                if not np.isnan(corr_coef):
+                    correlations[metric] = corr_coef
+        
+        # Category-level analysis
+        category_analysis = self.analyze_risk_by_category(data)
+        
+        return {
+            'metric_correlations': correlations,
+            'category_analysis': category_analysis,
+            'risk_metrics_summary': metrics_df.describe().to_dict()
+        }
     
     def perform_risk_clustering(self, data: pd.DataFrame, n_clusters: int = 3) -> pd.DataFrame:
         """
-        Perform clustering analysis on projects based on risk profiles.
+        Perform clustering analysis on projects based on comprehensive risk profiles.
         
         Args:
-            data (pd.DataFrame): Historical project data
+            data (pd.DataFrame): Historical project data with risk registers
             n_clusters (int): Number of clusters to create
             
         Returns:
@@ -87,42 +176,62 @@ class RiskAnalyzer:
         if len(data) == 0 or len(data) < n_clusters:
             return data
         
-        # Prepare risk factor data
-        risk_data = data[self.risk_factors].copy()
+        # Calculate risk metrics for clustering
+        clustering_features = []
+        project_indices = []
         
-        # Check if all risk factors exist
-        missing_factors = [factor for factor in self.risk_factors if factor not in risk_data.columns]
-        if missing_factors:
+        for idx, project in data.iterrows():
+            metrics = self.calculate_composite_risk_score(project.to_dict())
+            
+            # Normalize features for clustering
+            budget = project.get('total_budget', 1000000)
+            cost_exposure_ratio = metrics['total_cost_exposure'] / budget
+            schedule_exposure_normalized = min(1.0, metrics['total_schedule_exposure'] / 100)  # Normalize to max 100 days
+            
+            features = [
+                metrics['composite_risk_score'] / 10,  # Normalize to 0-1
+                cost_exposure_ratio,
+                schedule_exposure_normalized,
+                metrics['risk_density'] / 10,  # Normalize risk density
+                metrics['high_risk_count'] / max(1, metrics['total_risks'])  # High risk ratio
+            ]
+            
+            clustering_features.append(features)
+            project_indices.append(idx)
+        
+        if not clustering_features:
             return data
         
-        # Handle missing values
-        risk_data = risk_data.fillna(5)  # Fill with middle risk score
-        
-        # Standardize the data
+        # Standardize features
         scaler = StandardScaler()
-        risk_scaled = scaler.fit_transform(risk_data)
+        features_scaled = scaler.fit_transform(clustering_features)
         
         # Perform K-means clustering
         try:
             kmeans = KMeans(n_clusters=n_clusters, random_state=42, n_init=10)
-            cluster_labels = kmeans.fit_predict(risk_scaled)
+            cluster_labels = kmeans.fit_predict(features_scaled)
             
             # Add cluster labels to data
             data_with_clusters = data.copy()
-            data_with_clusters['risk_cluster'] = cluster_labels
+            data_with_clusters['risk_cluster'] = -1  # Initialize with -1
+            
+            for i, proj_idx in enumerate(project_indices):
+                data_with_clusters.loc[proj_idx, 'risk_cluster'] = cluster_labels[i]
             
             # Calculate cluster characteristics
             cluster_centers = scaler.inverse_transform(kmeans.cluster_centers_)
             cluster_names = []
             
             for i, center in enumerate(cluster_centers):
-                avg_risk = np.mean(center)
-                if avg_risk <= 3:
+                composite_risk = center[0] * 10  # Convert back to 1-10 scale
+                cost_ratio = center[1]
+                
+                if composite_risk <= 3 and cost_ratio <= 0.1:
                     cluster_names.append(f"Low Risk (Cluster {i})")
-                elif avg_risk <= 6:
-                    cluster_names.append(f"Medium Risk (Cluster {i})")
-                else:
+                elif composite_risk >= 7 or cost_ratio >= 0.3:
                     cluster_names.append(f"High Risk (Cluster {i})")
+                else:
+                    cluster_names.append(f"Medium Risk (Cluster {i})")
             
             # Map cluster numbers to names
             cluster_mapping = {i: cluster_names[i] for i in range(n_clusters)}
@@ -588,3 +697,136 @@ class RiskAnalyzer:
         var_results['kurtosis'] = stats.kurtosis(contingency_values)
         
         return var_results
+    
+    def analyze_risk_by_category(self, data: pd.DataFrame) -> Dict[str, Any]:
+        """
+        Analyze risks by category across all projects.
+        
+        Args:
+            data (pd.DataFrame): Historical project data with risk registers
+            
+        Returns:
+            dict: Category-based risk analysis
+        """
+        category_analysis = {}
+        
+        # Collect all risks by category
+        category_risks = {category: [] for category in self.risk_categories}
+        
+        for _, project in data.iterrows():
+            project_risks = project.get('project_risks', [])
+            if isinstance(project_risks, list):
+                for risk in project_risks:
+                    if isinstance(risk, dict):
+                        category = risk.get('risk_category', 'Other')
+                        if category in category_risks:
+                            category_risks[category].append(risk)
+        
+        # Analyze each category
+        for category, risks in category_risks.items():
+            if not risks:
+                category_analysis[category] = {
+                    'count': 0,
+                    'avg_cost_exposure': 0,
+                    'avg_schedule_exposure': 0,
+                    'avg_probability': 0,
+                    'avg_impact': 0,
+                    'avg_risk_score': 0,
+                    'open_count': 0,
+                    'closed_count': 0
+                }
+                continue
+            
+            # Calculate statistics
+            cost_exposures = [r.get('cost_exposure', 0) for r in risks]
+            schedule_exposures = [r.get('schedule_exposure', 0) for r in risks]
+            probabilities = [r.get('probability_score', 3) for r in risks]
+            impacts = [r.get('impact_score', 3) for r in risks]
+            risk_scores = [p * i for p, i in zip(probabilities, impacts)]
+            
+            open_count = len([r for r in risks if r.get('risk_status', 'Open') == 'Open'])
+            closed_count = len([r for r in risks if r.get('risk_status', 'Open') == 'Closed'])
+            
+            category_analysis[category] = {
+                'count': len(risks),
+                'avg_cost_exposure': np.mean(cost_exposures) if cost_exposures else 0,
+                'avg_schedule_exposure': np.mean(schedule_exposures) if schedule_exposures else 0,
+                'avg_probability': np.mean(probabilities) if probabilities else 0,
+                'avg_impact': np.mean(impacts) if impacts else 0,
+                'avg_risk_score': np.mean(risk_scores) if risk_scores else 0,
+                'total_cost_exposure': sum(cost_exposures),
+                'total_schedule_exposure': sum(schedule_exposures),
+                'open_count': open_count,
+                'closed_count': closed_count
+            }
+        
+        return category_analysis
+    
+    def calculate_portfolio_risk_metrics(self, data: pd.DataFrame) -> Dict[str, Any]:
+        """
+        Calculate comprehensive risk metrics for a portfolio of projects.
+        
+        Args:
+            data (pd.DataFrame): Historical project data with risk registers
+            
+        Returns:
+            dict: Portfolio risk metrics
+        """
+        if len(data) == 0:
+            return {}
+        
+        # Collect all project metrics
+        project_metrics = []
+        all_risks = []
+        
+        for _, project in data.iterrows():
+            metrics = self.calculate_composite_risk_score(project.to_dict())
+            metrics['project_name'] = project.get('project_name', 'Unknown')
+            metrics['project_type'] = project.get('project_type', 'Unknown')
+            metrics['total_budget'] = project.get('total_budget', 0)
+            metrics['contingency_used_percent'] = project.get('contingency_used_percent', 0)
+            project_metrics.append(metrics)
+            
+            # Collect individual risks
+            project_risks = project.get('project_risks', [])
+            if isinstance(project_risks, list):
+                for risk in project_risks:
+                    if isinstance(risk, dict):
+                        risk_data = risk.copy()
+                        risk_data['project_name'] = project.get('project_name', 'Unknown')
+                        risk_data['project_type'] = project.get('project_type', 'Unknown')
+                        all_risks.append(risk_data)
+        
+        if not project_metrics:
+            return {}
+        
+        # Portfolio-level calculations
+        total_portfolio_value = sum(p['total_budget'] for p in project_metrics)
+        total_cost_at_risk = sum(p['total_cost_exposure'] for p in project_metrics)
+        total_schedule_at_risk = sum(p['total_schedule_exposure'] for p in project_metrics)
+        total_high_risks = sum(p['high_risk_count'] for p in project_metrics)
+        total_open_risks = sum(p['open_risk_count'] for p in project_metrics)
+        
+        # Risk concentration analysis
+        risk_concentration = {}
+        if all_risks:
+            risks_df = pd.DataFrame(all_risks)
+            risk_concentration = {
+                'by_category': risks_df['risk_category'].value_counts().to_dict(),
+                'by_status': risks_df['risk_status'].value_counts().to_dict(),
+                'by_project_type': risks_df['project_type'].value_counts().to_dict()
+            }
+        
+        return {
+            'portfolio_value': total_portfolio_value,
+            'total_cost_at_risk': total_cost_at_risk,
+            'total_schedule_at_risk': total_schedule_at_risk,
+            'cost_risk_percentage': (total_cost_at_risk / total_portfolio_value * 100) if total_portfolio_value > 0 else 0,
+            'total_high_risks': total_high_risks,
+            'total_open_risks': total_open_risks,
+            'avg_composite_risk': np.mean([p['composite_risk_score'] for p in project_metrics]),
+            'avg_contingency_used': np.mean([p['contingency_used_percent'] for p in project_metrics]),
+            'risk_concentration': risk_concentration,
+            'project_count': len(project_metrics),
+            'total_risks': len(all_risks)
+        }

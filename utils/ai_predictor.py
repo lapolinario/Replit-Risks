@@ -106,13 +106,24 @@ class AIPredictor:
         
         if risk_metrics:
             risk_df = pd.DataFrame(risk_metrics)
-            correlations = {
-                'composite_risk_score': risk_df['composite_risk_score'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
-                'total_cost_exposure': risk_df['total_cost_exposure'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
-                'total_schedule_exposure': risk_df['total_schedule_exposure'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
-                'high_risk_count': risk_df['high_risk_count'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0,
-                'risk_density': risk_df['risk_density'].corr(historical_data['contingency_used_percent']) if len(risk_df) > 1 else 0
-            }
+            # Ensure both series have the same length and proper alignment
+            min_len = min(len(risk_df), len(historical_data))
+            if min_len > 1:
+                correlations = {
+                    'composite_risk_score': risk_df['composite_risk_score'].iloc[:min_len].corr(historical_data['contingency_used_percent'].iloc[:min_len]),
+                    'total_cost_exposure': risk_df['total_cost_exposure'].iloc[:min_len].corr(historical_data['contingency_used_percent'].iloc[:min_len]),
+                    'total_schedule_exposure': risk_df['total_schedule_exposure'].iloc[:min_len].corr(historical_data['contingency_used_percent'].iloc[:min_len]),
+                    'high_risk_count': risk_df['high_risk_count'].iloc[:min_len].corr(historical_data['contingency_used_percent'].iloc[:min_len]),
+                    'risk_density': risk_df['risk_density'].iloc[:min_len].corr(historical_data['contingency_used_percent'].iloc[:min_len])
+                }
+            else:
+                correlations = {
+                    'composite_risk_score': 0.0,
+                    'total_cost_exposure': 0.0,
+                    'total_schedule_exposure': 0.0,
+                    'high_risk_count': 0.0,
+                    'risk_density': 0.0
+                }
             
             # Risk category analysis
             category_analysis = risk_analyzer.analyze_risk_by_category(historical_data)
@@ -365,12 +376,13 @@ class AIPredictor:
                 
             else:
                 # No historical data - use risk-based estimation
-                risk_factors = ['weather_risk', 'complexity_risk', 'client_changes', 'supplier_risk']
-                avg_risk = np.mean([project_params.get(factor, 5) for factor in risk_factors])
+                avg_risk = np.mean([project_params.get(factor, 5) for factor in ['weather_risk', 'complexity_risk', 'client_changes', 'supplier_risk']])
                 
                 # Base prediction on average risk score
-                predicted_percentage = min(100, max(5, avg_risk * 8))  # Scale risk to percentage
+                predicted_percentage = min(100.0, max(5.0, float(avg_risk) * 8.0))  # Scale risk to percentage
             
+            # Define risk factors for consistent use
+            risk_factors = ['weather_risk', 'complexity_risk', 'client_changes', 'supplier_risk']
             contingency_budget = project_params.get('contingency_budget', 0)
             predicted_amount = (predicted_percentage / 100) * contingency_budget
             
